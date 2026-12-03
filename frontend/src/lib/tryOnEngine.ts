@@ -19,6 +19,11 @@ export interface TorsoAnchors {
   rightShoulder: Point
   leftHip: Point
   rightHip: Point
+  /** Optional limb points — enable sleeve follow when present. */
+  leftElbow?: Point
+  rightElbow?: Point
+  leftWrist?: Point
+  rightWrist?: Point
 }
 
 export interface TorsoQuad {

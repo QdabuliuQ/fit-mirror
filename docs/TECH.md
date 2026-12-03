@@ -8,7 +8,7 @@ TRYON 是一个**浏览器实时 AR 试衣 Demo**：用户授权摄像头后，�
 |------|----------|------|
 | 摄像头采集 | 浏览器 | `getUserMedia`，需 HTTPS / localhost |
 | 人体姿态 | 浏览器 Web Worker | MediaPipe PoseLandmarker（降采样帧） |
-| 服装贴合渲染 | 浏览器 WebGL2 | 10×8 torso mesh + 透明纹理 |
+| 服装贴合渲染 | 浏览器 WebGL2 | 16×12 torso+sleeve mesh（跟肘/腕） |
 | 服装目录 / 上传 | Python 后端 | FastAPI + SQLite |
 | 抓拍保存 | Python 后端 | 可选上传 PNG 归档 |
 
@@ -53,15 +53,15 @@ TRYON 是一个**浏览器实时 AR 试衣 Demo**：用户授权摄像头后，�
 
 | 路径 | 职责 |
 |------|------|
-| `src/hooks/usePoseTryOn.ts` | 相机、Worker 调度、WebGL 渲染循环 |
-| `src/workers/poseWorker.ts` | Worker 内 MediaPipe 姿态推理 |
-| `src/lib/webglTryOn.ts` | WebGL2 视频底图 + 服装 mesh |
-| `src/lib/torsoMesh.ts` | 肩/髋 → 多段 torso mesh |
-| `src/lib/tryOnEngine.ts` | 距离评估、四边形工具 |
-| `src/lib/geometry.ts` | 向量运算与 EMA 平滑 |
-| `src/lib/garments.ts` | 服装类型、内置目录、默认 fit |
-| `src/lib/api.ts` | 后端 REST 客户端 |
-| `src/components/VirtualTryOn.tsx` | 试衣 UI、fit 微调、抓拍 |
+| `frontend/src/hooks/usePoseTryOn.ts` | 相机、Worker 调度、WebGL 渲染循环 |
+| `frontend/src/workers/poseWorker.ts` | Worker 内 MediaPipe 姿态推理 |
+| `frontend/src/lib/webglTryOn.ts` | WebGL2 视频底图 + 服装 mesh |
+| `frontend/src/lib/torsoMesh.ts` | 肩/髋 → 多段 torso mesh |
+| `frontend/src/lib/tryOnEngine.ts` | 距离评估、四边形工具 |
+| `frontend/src/lib/geometry.ts` | 向量运算与 EMA 平滑 |
+| `frontend/src/lib/garments.ts` | 服装类型、内置目录、默认 fit |
+| `frontend/src/lib/api.ts` | 后端 REST 客户端 |
+| `frontend/src/components/VirtualTryOn.tsx` | 试衣 UI、fit 微调、抓拍 |
 
 ### 3.3 贴装算法
 
@@ -74,7 +74,7 @@ MediaPipe 关点索引：
 
 1. 主线程将视频帧降采样为 ImageBitmap（宽≤480）送入 Worker
 2. Worker `detectForVideo` 返回归一化关点；主线程 EMA 平滑（`alpha ≈ 0.45`）
-3. `buildTorsoMeshPixels` 生成约 10×8 网格（含轻微中段外扩）
+3. `buildTorsoMeshPixels` 生成约 16×12 网格；袖管列跟随肘/腕关点
 4. WebGL2 先画镜像视频纹理，再 alpha 混合服装 mesh
 5. Fit：`topOffset` / `lengthScale` / `widthScale` 控制领口、衣长、宽度
 
@@ -82,7 +82,7 @@ MediaPipe 关点索引：
 
 ### 3.4 MediaPipe 资源
 
-- WASM：`postinstall` 复制到 `public/mediapipe/wasm`
+- WASM：`postinstall` 复制到 `frontend/public/mediapipe/wasm`
 - 模型：Google Storage 的 `pose_landmarker_lite.task`（首次需联网下载）
 
 ---
@@ -141,34 +141,28 @@ MediaPipe 关点索引：
 ## 5. 目录结构
 
 ```text
-ai试衣/
+fit-mirror/
 ├── docs/
-│   └── TECH.md                 # 本文档
+│   └── TECH.md
+├── frontend/                   # Vite + React 前端
+│   ├── src/
+│   ├── public/garments/
+│   ├── scripts/copy-mediapipe-wasm.mjs
+│   └── package.json
 ├── backend/
 │   ├── app/
-│   │   ├── main.py             # FastAPI 入口
-│   │   ├── config.py
-│   │   ├── db.py
-│   │   ├── models.py
-│   │   ├── schemas.py
-│   │   ├── seed.py
-│   │   └── routers/
 │   ├── data/                   # SQLite + 上传文件（gitignore）
 │   ├── requirements.txt
 │   └── README.md
-├── public/garments/            # 前端内置 SVG
-├── src/                        # React 前端
-├── scripts/copy-mediapipe-wasm.mjs
 └── README.md
 ```
-
----
 
 ## 6. 本地开发
 
 ### 前端
 
 ```bash
+cd frontend
 npm install
 npm run dev
 ```

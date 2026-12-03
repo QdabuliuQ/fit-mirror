@@ -1,10 +1,27 @@
-# TRYON · 实时 AR 试衣
+# FitMirror · 实时 AR 试衣
 
 浏览器端实时试衣镜：摄像头 + MediaPipe Pose，把透明上装贴到身上。姿态在本地推理；Python（FastAPI）后端管理服装目录、上传与抓拍归档。
+
+## 目录结构
+
+```text
+fit-mirror/
+├── frontend/          # Vite + React + TypeScript 前端
+├── backend/           # FastAPI Python 后端
+└── docs/              # 技术文档
+```
 
 ## 快速开始
 
 ### 1. 前端
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+或在仓库根目录：
 
 ```bash
 npm install
@@ -35,9 +52,9 @@ Vite 已将 `/api`、`/media` 代理到 `8000`。后端未启动时，前端自�
 
 ## 功能
 
-- 实时姿态贴装（肩/髋四边形 warp）
-- 服装列表（内置 + API）
-- 上传透明服装图（需后端）
+- Worker 姿态推理 + WebGL mesh 贴装（袖管跟肘/腕）
+- 正/背面服装切换
+- 自定义上传正面+背面图
 - 贴合微调、距离提示、抓拍下载 / 存后端
 
 ## 技术栈
@@ -49,7 +66,7 @@ Vite 已将 `/api`、`/media` 代理到 `8000`。后端未启动时，前端自�
 
 ## 部署
 
-- 前端：`npm run build` → 静态托管（需 HTTPS）
+- 前端：`cd frontend && npm run build` → 静态托管（需 HTTPS）
 - 后端：Uvicorn + 反向代理；配置 CORS 与 `VITE_API_BASE`
 - 仅静态演示可用 GitHub Pages（无上传/归档）
 

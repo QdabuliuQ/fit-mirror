@@ -27,6 +27,10 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 
 const L_SHOULDER = 11
 const R_SHOULDER = 12
+const L_ELBOW = 13
+const R_ELBOW = 14
+const L_WRIST = 15
+const R_WRIST = 16
 const L_HIP = 23
 const R_HIP = 24
 
@@ -210,11 +214,21 @@ export function usePoseTryOn({
         smoothed.current[i] = p
         return p
       }
+      const pickIfVisible = (i: number, minVis = 0.35): Point | undefined => {
+        const vis = lm[i]?.visibility
+        if (vis != null && vis < minVis) return undefined
+        if (!lm[i]) return undefined
+        return pick(i)
+      }
       return {
         leftShoulder: pick(L_SHOULDER),
         rightShoulder: pick(R_SHOULDER),
         leftHip: pick(L_HIP),
         rightHip: pick(R_HIP),
+        leftElbow: pickIfVisible(L_ELBOW),
+        rightElbow: pickIfVisible(R_ELBOW),
+        leftWrist: pickIfVisible(L_WRIST, 0.25),
+        rightWrist: pickIfVisible(R_WRIST, 0.25),
       }
     },
     [],

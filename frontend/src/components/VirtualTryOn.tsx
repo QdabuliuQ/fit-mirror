@@ -455,10 +455,10 @@ export function VirtualTryOn() {
           <section className="panel-section tips">
             <h2>使用提示</h2>
             <ul>
+              <li>袖管会跟随肘/腕关点，手臂摆动时一起动</li>
               <li>上传正面 + 背面透明图，转身自动换面</li>
-              <li>正面站立、肩部完整入镜效果最好</li>
-              <li>侧身时朝向可能不稳定，属 2D 贴装局限</li>
-              <li>无后端时也可本地添加自定义衣服</li>
+              <li>正面站立、双臂自然张开时贴合最好</li>
+              <li>仍是 2D mesh，无真实布料物理与遮挡</li>
             </ul>
           </section>
         </aside>

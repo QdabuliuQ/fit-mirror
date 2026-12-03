@@ -251,7 +251,7 @@ export class WebGLTryOnRenderer {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
 
     if (anchors && this.frontReady) {
-      const mesh = buildTorsoMeshPixels(anchors, fit, 10, 8)
+      const mesh = buildTorsoMeshPixels(anchors, fit, 16, 12)
       this.clipScratch = pixelsToClip(
         mesh.positions,
         width,
