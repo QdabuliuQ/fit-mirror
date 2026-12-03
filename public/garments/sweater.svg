@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 480" width="400" height="480">
+  <defs>
+    <linearGradient id="sweaterBody" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#a78bfa"/>
+      <stop offset="100%" stop-color="#6d28d9"/>
+    </linearGradient>
+    <pattern id="knit" width="12" height="12" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="3" r="1.2" fill="rgba(255,255,255,0.12)"/>
+      <circle cx="9" cy="9" r="1.2" fill="rgba(255,255,255,0.08)"/>
+    </pattern>
+  </defs>
+  <!-- left sleeve -->
+  <path d="M80 100 L15 155 L50 220 L115 155 Z" fill="#7c3aed"/>
+  <!-- right sleeve -->
+  <path d="M320 100 L385 155 L350 220 L285 155 Z" fill="#7c3aed"/>
+  <!-- body -->
+  <path d="M115 90 C148 55 252 55 285 90 L298 155 L308 430 L92 430 L102 155 Z" fill="url(#sweaterBody)"/>
+  <path d="M115 90 C148 55 252 55 285 90 L298 155 L308 430 L92 430 L102 155 Z" fill="url(#knit)"/>
+  <!-- crew neck -->
+  <ellipse cx="200" cy="85" rx="38" ry="20" fill="none" stroke="#5b21b6" stroke-width="12"/>
+  <text x="200" y="255" text-anchor="middle" fill="rgba(255,255,255,0.88)" font-family="Georgia, serif" font-size="26" font-weight="700" letter-spacing="3">TRYON</text>
+</svg>

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 480" width="400" height="480">
+  <defs>
+    <linearGradient id="shirtBody" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#e0f2fe"/>
+      <stop offset="50%" stop-color="#bae6fd"/>
+      <stop offset="100%" stop-color="#7dd3fc"/>
+    </linearGradient>
+  </defs>
+  <!-- left sleeve -->
+  <path d="M95 100 L35 140 L65 195 L120 150 Z" fill="#7dd3fc"/>
+  <!-- right sleeve -->
+  <path d="M305 100 L365 140 L335 195 L280 150 Z" fill="#7dd3fc"/>
+  <!-- body -->
+  <path d="M120 88 C155 55 245 55 280 88 L290 150 L300 425 L100 425 L110 150 Z" fill="url(#shirtBody)"/>
+  <!-- collar -->
+  <path d="M160 90 L200 130 L170 95 Z" fill="#38bdf8"/>
+  <path d="M240 90 L200 130 L230 95 Z" fill="#0ea5e9"/>
+  <!-- placket -->
+  <rect x="190" y="130" width="20" height="280" fill="rgba(14,165,233,0.25)"/>
+  <circle cx="200" cy="170" r="5" fill="#0284c7"/>
+  <circle cx="200" cy="230" r="5" fill="#0284c7"/>
+  <circle cx="200" cy="290" r="5" fill="#0284c7"/>
+  <circle cx="200" cy="350" r="5" fill="#0284c7"/>
+  <text x="200" y="400" text-anchor="middle" fill="rgba(3,105,161,0.7)" font-family="Georgia, serif" font-size="20" letter-spacing="3">TRYON</text>
+</svg>

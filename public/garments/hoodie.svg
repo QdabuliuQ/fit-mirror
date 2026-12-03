@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 500" width="400" height="500">
+  <defs>
+    <linearGradient id="hoodBody" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#f97316"/>
+      <stop offset="100%" stop-color="#c2410c"/>
+    </linearGradient>
+  </defs>
+  <!-- hood -->
+  <path d="M120 70 C120 20 280 20 280 70 L260 110 C240 90 160 90 140 110 Z" fill="#ea580c"/>
+  <!-- left sleeve -->
+  <path d="M70 130 L8 190 L42 250 L110 185 Z" fill="#ea580c"/>
+  <!-- right sleeve -->
+  <path d="M330 130 L392 190 L358 250 L290 185 Z" fill="#ea580c"/>
+  <!-- body -->
+  <path d="M110 120 C145 95 255 95 290 120 L305 180 L315 450 L85 450 L95 180 Z" fill="url(#hoodBody)"/>
+  <!-- pocket -->
+  <path d="M130 300 L270 300 L255 370 L145 370 Z" fill="rgba(0,0,0,0.18)"/>
+  <!-- strings -->
+  <line x1="175" y1="115" x2="168" y2="200" stroke="#fed7aa" stroke-width="4" stroke-linecap="round"/>
+  <line x1="225" y1="115" x2="232" y2="200" stroke="#fed7aa" stroke-width="4" stroke-linecap="round"/>
+  <text x="200" y="270" text-anchor="middle" fill="rgba(255,255,255,0.9)" font-family="Georgia, serif" font-size="26" font-weight="700" letter-spacing="3">TRYON</text>
+</svg>
