@@ -1,12 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 480" width="400" height="480">
   <defs>
+    <filter id="fabric" x="-5%" y="-5%" width="110%" height="110%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="3" result="noise"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 0.12  0 0 0 0 0.12  0 0 0 0 0.12  0 0 0 0.32 0" result="mono"/>
+      <feBlend in="SourceGraphic" in2="mono" mode="multiply"/>
+    </filter>
     <linearGradient id="shirtBack" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#7dd3fc"/>
       <stop offset="100%" stop-color="#38bdf8"/>
     </linearGradient>
   </defs>
-  <path d="M95 100 L35 140 L65 195 L120 150 Z" fill="#0ea5e9"/>
+  <g filter="url(#fabric)">
+<path d="M95 100 L35 140 L65 195 L120 150 Z" fill="#0ea5e9"/>
   <path d="M305 100 L365 140 L335 195 L280 150 Z" fill="#0ea5e9"/>
   <path d="M120 88 C155 55 245 55 280 88 L290 150 L300 425 L100 425 L110 150 Z" fill="url(#shirtBack)"/>
   <text x="200" y="250" text-anchor="middle" fill="rgba(3,105,161,0.75)" font-family="Georgia, serif" font-size="24" letter-spacing="3">BACK</text>
+  </g>
 </svg>

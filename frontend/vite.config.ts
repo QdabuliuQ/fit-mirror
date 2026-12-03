@@ -15,7 +15,8 @@ export default defineConfig({
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
       },
-      '/media': {
+      // Trailing slash so /mediapipe WASM assets are not proxied.
+      '/media/': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
       },
@@ -27,7 +28,7 @@ export default defineConfig({
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
       },
-      '/media': {
+      '/media/': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
       },

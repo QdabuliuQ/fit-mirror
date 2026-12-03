@@ -7,12 +7,15 @@ TRYON 是一个**浏览器实时 AR 试衣 Demo**：用户授权摄像头后，�
 | 能力 | 运行位置 | 说明 |
 |------|----------|------|
 | 摄像头采集 | 浏览器 | `getUserMedia`，需 HTTPS / localhost |
-| 人体姿态 | 浏览器 Web Worker | MediaPipe PoseLandmarker（降采样帧） |
-| 服装贴合渲染 | 浏览器 WebGL2 | 16×12 torso+sleeve mesh（跟肘/腕） |
+| 人体姿态 | 浏览器 Web Worker | MediaPipe PoseLandmarker Full（降采样帧） |
+| 人体分割 | 浏览器 Web Worker | MediaPipe Selfie Segmenter（人像 mask） |
+| 服装贴合渲染 | 浏览器 WebGL2 | 身体表面 UV 网格（~32×24）+ mask 遮罩 + 深度着色 |
 | 服装目录 / 上传 | Python 后端 | FastAPI + SQLite |
 | 抓拍保存 | Python 后端 | 可选上传 PNG 归档 |
 
-**非目标（当前版本）**：写真级扩散生成试衣、尺码推荐、3D 布料物理。
+**当前档位**：中等（身体表面 UV + 人像分割遮罩），不是关点贴纸，也不是生成式试衣。
+
+**非目标（当前版本）**：写真级扩散生成试衣（IDM-VTON/CatVTON）、尺码推荐、真实 3D 布料物理。
 
 ---
 
@@ -55,8 +58,9 @@ TRYON 是一个**浏览器实时 AR 试衣 Demo**：用户授权摄像头后，�
 |------|------|
 | `frontend/src/hooks/usePoseTryOn.ts` | 相机、Worker 调度、WebGL 渲染循环 |
 | `frontend/src/workers/poseWorker.ts` | Worker 内 MediaPipe 姿态推理 |
-| `frontend/src/lib/webglTryOn.ts` | WebGL2 视频底图 + 服装 mesh |
-| `frontend/src/lib/torsoMesh.ts` | 肩/髋 → 多段 torso mesh |
+| `frontend/src/lib/webglTryOn.ts` | WebGL2 视频底图 + 服装 mesh + 人像 mask |
+| `frontend/src/lib/bodySurface.ts` | 身体表面 UV 网格（躯干轮廓 + 袖带） |
+| `frontend/src/lib/torsoMesh.ts` | 旧版肩/髋 mesh（保留作参考） |
 | `frontend/src/lib/tryOnEngine.ts` | 距离评估、四边形工具 |
 | `frontend/src/lib/geometry.ts` | 向量运算与 EMA 平滑 |
 | `frontend/src/lib/garments.ts` | 服装类型、内置目录、默认 fit |
@@ -70,20 +74,22 @@ MediaPipe 关点索引：
 - 左肩 `11` / 右肩 `12`
 - 左髋 `23` / 右髋 `24`
 
-流程：
+流程（中等档）：
 
 1. 主线程将视频帧降采样为 ImageBitmap（宽≤480）送入 Worker
-2. Worker `detectForVideo` 返回归一化关点；主线程 EMA 平滑（`alpha ≈ 0.45`）
-3. `buildTorsoMeshPixels` 生成约 16×12 网格；袖管列跟随肘/腕关点
-4. WebGL2 先画镜像视频纹理，再 alpha 混合服装 mesh
-5. Fit：`topOffset` / `lengthScale` / `widthScale` 控制领口、衣长、宽度
+2. Worker 并行：`PoseLandmarker` 关点 + `ImageSegmenter` 人像置信度 mask
+3. 主线程把关点变到预览像素空间（自拍镜像），EMA 平滑关键点
+4. `buildBodySurfaceMesh` 生成身体表面 UV（领口→下摆轮廓宽度 + 袖带跟肘/腕）
+5. WebGL2：视频底图 → 服装 mesh（mask 裁切体外区域 + z 向着色）
+6. Fit：`topOffset` / `lengthScale` / `widthScale` 控制领口、衣长、宽度
 
 距离提示：肩宽占画面宽度比 `< 0.12` 过远，`> 0.45` 过近。
 
 ### 3.4 MediaPipe 资源
 
 - WASM：`postinstall` 复制到 `frontend/public/mediapipe/wasm`
-- 模型：Google Storage 的 `pose_landmarker_lite.task`（首次需联网下载）
+- 姿态：`pose_landmarker_full.task`（首次需联网）
+- 分割：`selfie_segmenter` float16（首次需联网）
 
 ---
 

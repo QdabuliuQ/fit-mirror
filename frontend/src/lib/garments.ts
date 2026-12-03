@@ -18,11 +18,12 @@ export interface Garment {
 export type FitTuning = Pick<Garment, 'topOffset' | 'lengthScale' | 'widthScale'>
 
 export const FIT_PRESETS: Record<GarmentType, FitTuning> = {
-  tshirt: { topOffset: 0.18, lengthScale: 1.15, widthScale: 1.7 },
-  hoodie: { topOffset: 0.28, lengthScale: 1.25, widthScale: 1.9 },
-  jacket: { topOffset: 0.24, lengthScale: 1.35, widthScale: 1.95 },
-  sweater: { topOffset: 0.22, lengthScale: 1.2, widthScale: 1.8 },
-  shirt: { topOffset: 0.16, lengthScale: 1.18, widthScale: 1.65 },
+  // Tighter defaults: body-surface mesh already expands sleeves separately.
+  tshirt: { topOffset: 0.12, lengthScale: 1.38, widthScale: 0.98 },
+  hoodie: { topOffset: 0.22, lengthScale: 1.48, widthScale: 1.05 },
+  jacket: { topOffset: 0.16, lengthScale: 1.5, widthScale: 1.08 },
+  sweater: { topOffset: 0.14, lengthScale: 1.42, widthScale: 1.02 },
+  shirt: { topOffset: 0.1, lengthScale: 1.4, widthScale: 0.96 },
 }
 
 export const GARMENT_TYPE_OPTIONS: { value: GarmentType; label: string }[] = [

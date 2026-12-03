@@ -115,6 +115,15 @@ export function VirtualTryOn() {
     }
   }, [frontPreview, backPreview])
 
+  // Keep fit knobs in sync when switching garments or when presets change (HMR).
+  useEffect(() => {
+    setFit({
+      topOffset: garment.topOffset,
+      lengthScale: garment.lengthScale,
+      widthScale: garment.widthScale,
+    })
+  }, [garment.id, garment.topOffset, garment.lengthScale, garment.widthScale])
+
   const selectGarment = (g: Garment) => {
     setSelectedId(g.id)
     setFit({
@@ -425,8 +434,8 @@ export function VirtualTryOn() {
                 <span>衣长</span>
                 <input
                   type="range"
-                  min={0.8}
-                  max={2}
+                  min={1}
+                  max={2.2}
                   step={0.01}
                   value={fit.lengthScale}
                   onChange={(e) =>
@@ -439,8 +448,8 @@ export function VirtualTryOn() {
                 <span>宽度</span>
                 <input
                   type="range"
-                  min={1.2}
-                  max={2.4}
+                  min={0.85}
+                  max={1.5}
                   step={0.01}
                   value={fit.widthScale}
                   onChange={(e) =>
@@ -455,10 +464,10 @@ export function VirtualTryOn() {
           <section className="panel-section tips">
             <h2>使用提示</h2>
             <ul>
-              <li>袖管会跟随肘/腕关点，手臂摆动时一起动</li>
-              <li>上传正面 + 背面透明图，转身自动换面</li>
-              <li>正面站立、双臂自然张开时贴合最好</li>
-              <li>仍是 2D mesh，无真实布料物理与遮挡</li>
+              <li>实时加强：领口挖空、袖管随手臂、身体光照混合、网格防抖</li>
+              <li>正面站立、双臂略张开、上半身完整入镜</li>
+              <li>自定义请上传去底透明实拍 PNG，观感会明显好于插画</li>
+              <li>实时 AR 仍非生成式写真；要海报级效果需另接生图</li>
             </ul>
           </section>
         </aside>

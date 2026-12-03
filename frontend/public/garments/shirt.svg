@@ -1,12 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 480" width="400" height="480">
   <defs>
+    <filter id="fabric" x="-5%" y="-5%" width="110%" height="110%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="3" result="noise"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 0.12  0 0 0 0 0.12  0 0 0 0 0.12  0 0 0 0.32 0" result="mono"/>
+      <feBlend in="SourceGraphic" in2="mono" mode="multiply"/>
+    </filter>
     <linearGradient id="shirtBody" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#e0f2fe"/>
       <stop offset="50%" stop-color="#bae6fd"/>
       <stop offset="100%" stop-color="#7dd3fc"/>
     </linearGradient>
   </defs>
-  <!-- left sleeve -->
+  <g filter="url(#fabric)">
+<!-- left sleeve -->
   <path d="M95 100 L35 140 L65 195 L120 150 Z" fill="#7dd3fc"/>
   <!-- right sleeve -->
   <path d="M305 100 L365 140 L335 195 L280 150 Z" fill="#7dd3fc"/>
@@ -22,4 +28,5 @@
   <circle cx="200" cy="290" r="5" fill="#0284c7"/>
   <circle cx="200" cy="350" r="5" fill="#0284c7"/>
   <text x="200" y="400" text-anchor="middle" fill="rgba(3,105,161,0.7)" font-family="Georgia, serif" font-size="20" letter-spacing="3">TRYON</text>
+  </g>
 </svg>

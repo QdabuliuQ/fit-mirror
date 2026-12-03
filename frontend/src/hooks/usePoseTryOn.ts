@@ -1,18 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { BodyLandmark } from '../lib/bodySurface'
 import { FacingTracker, estimateBodyFacing, type BodyFacing } from '../lib/facing'
 import type { FitTuning, Garment } from '../lib/garments'
 import { smoothPoint, type Point } from '../lib/geometry'
-import {
-  evaluateDistance,
-  shoulderSpanRatio,
-  type DistanceHint,
-  type TorsoAnchors,
-} from '../lib/tryOnEngine'
+import { evaluateDistance, type DistanceHint } from '../lib/tryOnEngine'
 import { WebGLTryOnRenderer } from '../lib/webglTryOn'
 import type {
   LandmarkPoint,
   PoseWorkerRequest,
   PoseWorkerResponse,
+  SegmentationMaskPayload,
 } from '../workers/poseProtocol'
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -27,20 +24,21 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 
 const L_SHOULDER = 11
 const R_SHOULDER = 12
-const L_ELBOW = 13
-const R_ELBOW = 14
-const L_WRIST = 15
-const R_WRIST = 16
-const L_HIP = 23
 const R_HIP = 24
 
-const WASM_ROOT = `${import.meta.env.BASE_URL}mediapipe/wasm`
+// Absolute URL so Vite's worker module runner does not resolve public WASM as source.
+const WASM_ROOT = new URL(
+  `${import.meta.env.BASE_URL}mediapipe/wasm`,
+  window.location.origin,
+).href.replace(/\/+$/, '')
+// Full model: better landmarks + usable person segmentation for medium-tier fit.
 const MODEL_URL =
-  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task'
+  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
 
 /** Downscale pose input for Worker inference. */
 const DETECT_MAX_WIDTH = 480
-const SMOOTHING = 0.45
+const SMOOTHING = 0.38
+const KEY_LANDMARKS = [0, 11, 12, 13, 14, 15, 16, 23, 24]
 
 export type TryOnStatus =
   | 'idle'
@@ -128,6 +126,8 @@ export function usePoseTryOn({
   const lastVideoTimeRef = useRef(-1)
   const distanceRef = useRef<DistanceHint>('ok')
   const latestLandmarksRef = useRef<LandmarkPoint[] | null>(null)
+  const latestMaskRef = useRef<SegmentationMaskPayload | null>(null)
+  const displayLandmarksRef = useRef<BodyLandmark[] | null>(null)
   const workerBusyRef = useRef(false)
   const frameIdRef = useRef(0)
   const hasBodyRef = useRef(false)
@@ -203,33 +203,28 @@ export function usePoseTryOn({
     [stopStream, videoRef],
   )
 
-  const pickAnchors = useCallback(
-    (lm: LandmarkPoint[], width: number, height: number): TorsoAnchors => {
-      const pick = (i: number): Point => {
-        const p = smoothPoint(
-          smoothed.current[i] ?? null,
-          { x: lm[i].x * width, y: lm[i].y * height },
-          SMOOTHING,
-        )
-        smoothed.current[i] = p
-        return p
+  /** Smooth landmarks into displayed pixel space (optionally mirrored). */
+  const toDisplayLandmarks = useCallback(
+    (lm: LandmarkPoint[], width: number, height: number, mirror: boolean): BodyLandmark[] => {
+      const out: BodyLandmark[] = new Array(lm.length)
+      for (let i = 0; i < lm.length; i++) {
+        const src = lm[i]
+        if (!src) {
+          out[i] = { x: 0, y: 0, visibility: 0 }
+          continue
+        }
+        let x = src.x * width
+        const y = src.y * height
+        if (mirror) x = width - x
+        if (KEY_LANDMARKS.includes(i)) {
+          const p = smoothPoint(smoothed.current[i] ?? null, { x, y }, SMOOTHING)
+          smoothed.current[i] = p
+          out[i] = { x: p.x, y: p.y, z: src.z, visibility: src.visibility }
+        } else {
+          out[i] = { x, y, z: src.z, visibility: src.visibility }
+        }
       }
-      const pickIfVisible = (i: number, minVis = 0.35): Point | undefined => {
-        const vis = lm[i]?.visibility
-        if (vis != null && vis < minVis) return undefined
-        if (!lm[i]) return undefined
-        return pick(i)
-      }
-      return {
-        leftShoulder: pick(L_SHOULDER),
-        rightShoulder: pick(R_SHOULDER),
-        leftHip: pick(L_HIP),
-        rightHip: pick(R_HIP),
-        leftElbow: pickIfVisible(L_ELBOW),
-        rightElbow: pickIfVisible(R_ELBOW),
-        leftWrist: pickIfVisible(L_WRIST, 0.25),
-        rightWrist: pickIfVisible(R_WRIST, 0.25),
-      }
+      return out
     },
     [],
   )
@@ -291,10 +286,16 @@ export function usePoseTryOn({
       }
 
       const lm = latestLandmarksRef.current
-      let anchors: TorsoAnchors | null = null
+      const mirrorPreview = facingRef.current === 'user'
+      let displayLm: BodyLandmark[] | null = null
       if (lm && lm.length > R_HIP) {
-        anchors = pickAnchors(lm, width, height)
-        const ratio = shoulderSpanRatio(anchors, width)
+        displayLm = toDisplayLandmarks(lm, width, height, mirrorPreview)
+        displayLandmarksRef.current = displayLm
+
+        const ls = displayLm[L_SHOULDER]
+        const rs = displayLm[R_SHOULDER]
+        const shoulderSpan = Math.hypot(rs.x - ls.x, rs.y - ls.y)
+        const ratio = width > 0 ? shoulderSpan / width : 0
         const hint = evaluateDistance(ratio)
         if (hint !== distanceRef.current) {
           distanceRef.current = hint
@@ -314,22 +315,26 @@ export function usePoseTryOn({
         }
       } else if (hasBodyRef.current) {
         hasBodyRef.current = false
+        displayLandmarksRef.current = null
         setStatus('no-body')
       }
+
+      const mask = latestMaskRef.current
+      if (mask) renderer.setPersonMask(mask)
 
       renderer.render({
         video,
         width,
         height,
-        mirror: facingRef.current === 'user',
-        anchors,
+        mirrorVideo: mirrorPreview,
+        landmarks: displayLm ?? displayLandmarksRef.current,
         fit: fitRef.current,
       })
 
       rafRef.current = requestAnimationFrame(loop)
     }
     rafRef.current = requestAnimationFrame(loop)
-  }, [videoRef, canvasRef, pickAnchors])
+  }, [videoRef, canvasRef, toDisplayLandmarks])
 
   const start = useCallback(async () => {
     if (startedRef.current) return
@@ -364,6 +369,7 @@ export function usePoseTryOn({
           workerBusyRef.current = false
           if (!data.skipped && data.id === frameIdRef.current) {
             latestLandmarksRef.current = data.landmarks
+            latestMaskRef.current = data.mask ?? null
           }
         } else if (data.type === 'error') {
           workerBusyRef.current = false
@@ -395,6 +401,8 @@ export function usePoseTryOn({
       await openCamera(next)
       smoothed.current = {}
       latestLandmarksRef.current = null
+      latestMaskRef.current = null
+      displayLandmarksRef.current = null
     } catch (err) {
       setErrorMsg(errorText(err))
       try {
@@ -420,6 +428,8 @@ export function usePoseTryOn({
     workerBusyRef.current = false
     smoothed.current = {}
     latestLandmarksRef.current = null
+    latestMaskRef.current = null
+    displayLandmarksRef.current = null
     hasBodyRef.current = false
     facingTrackerRef.current.reset()
     bodyFacingRef.current = 'front'

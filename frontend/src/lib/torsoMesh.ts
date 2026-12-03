@@ -10,15 +10,17 @@ import {
 import type { FitParams, TorsoAnchors } from './tryOnEngine'
 
 /**
- * Build a garment mesh that follows torso + arms (sleeves).
- * UV layout assumes a flat product shot: left/right outer columns are sleeves,
- * center is torso, v=0 at collar, v=1 at hem.
+ * Build a garment mesh that follows torso + arms.
+ *
+ * UV matches authored SVGs: u=0 wearer's left sleeve, u=1 right sleeve,
+ * v=0 collar, v=1 hem. Anchors must already be in displayed pixel space
+ * (mirror landmarks first when the preview is mirrored).
  */
 export function buildTorsoMeshPixels(
   anchors: TorsoAnchors,
   fit: FitParams,
-  cols = 16,
-  rows = 12,
+  cols = 20,
+  rows = 14,
 ): { positions: Float32Array; uvs: Float32Array; indices: Uint16Array } {
   const {
     leftShoulder: ls,
@@ -33,31 +35,41 @@ export function buildTorsoMeshPixels(
 
   const shoulderMid = mid(ls, rs)
   const hipMid = mid(lh, rh)
-  const shoulderWidth = dist(ls, rs)
-  const hipWidth = dist(lh, rh)
-  const torsoHeight = dist(shoulderMid, hipMid) || shoulderWidth || 1
+  const shoulderWidth = Math.max(dist(ls, rs), 1)
+  const hipWidth = Math.max(dist(lh, rh), shoulderWidth * 0.85)
+  let torsoHeight = dist(shoulderMid, hipMid)
+  if (torsoHeight < shoulderWidth * 0.6) {
+    torsoHeight = shoulderWidth * 1.2
+  }
 
-  const sAxis = norm(sub(rs, ls))
-  const hAxis = norm(sub(rh, lh))
-  const down = norm(sub(hipMid, shoulderMid))
-  const up = { x: -down.x, y: -down.y }
+  // Person's left → right in the current display space.
+  const across = norm(sub(rs, ls))
+  const downRaw = sub(hipMid, shoulderMid)
+  let down =
+    Math.hypot(downRaw.x, downRaw.y) > 1e-3 ? norm(downRaw) : { x: -across.y, y: across.x }
+  if (down.y < 0) down = scale(down, -1)
+  const up = scale(down, -1)
 
-  const sHalf = (shoulderWidth * fit.widthScale) / 2
-  const hHalf = (Math.max(hipWidth, shoulderWidth * 0.85) * fit.widthScale) / 2
+  const widthEase = fit.widthScale
+  const sHalf = (shoulderWidth * widthEase) / 2
+  const hHalf = (hipWidth * widthEase) / 2
   const topRaise = torsoHeight * fit.topOffset
-  const bottomDrop = torsoHeight * (fit.lengthScale - 1)
+  const garmentLen = torsoHeight * fit.lengthScale
+  const hemMid = add(shoulderMid, scale(down, garmentLen))
 
-  const tl = add(sub(shoulderMid, scale(sAxis, sHalf)), scale(up, topRaise))
-  const tr = add(add(shoulderMid, scale(sAxis, sHalf)), scale(up, topRaise))
-  const bl = add(sub(hipMid, scale(hAxis, hHalf)), scale(down, bottomDrop))
-  const br = add(add(hipMid, scale(hAxis, hHalf)), scale(down, bottomDrop))
+  const tl = add(add(shoulderMid, scale(across, -sHalf)), scale(up, topRaise))
+  const tr = add(add(shoulderMid, scale(across, sHalf)), scale(up, topRaise))
+  const bl = add(hemMid, scale(across, -hHalf))
+  const br = add(hemMid, scale(across, hHalf))
 
-  const hasLeftArm = Boolean(le)
-  const hasRightArm = Boolean(re)
+  // Always have arm targets (caller should synthesize elbows if missing).
+  const leftElbow = le ?? add(ls, scale(across, -shoulderWidth * 0.55))
+  const rightElbow = re ?? add(rs, scale(across, shoulderWidth * 0.55))
+  const leftWrist = lw ?? extendBeyond(ls, leftElbow)
+  const rightWrist = rw ?? extendBeyond(rs, rightElbow)
 
-  // How far down the garment UV the sleeve region should track the arm.
-  // Short tops ~0.45; longer sleeves still fade into torso lower down.
-  const sleeveVReach = 0.55
+  const sleeveBand = 0.32
+  const sleeveVReach = 0.6
 
   const vertsX = cols + 1
   const vertsY = rows + 1
@@ -68,50 +80,36 @@ export function buildTorsoMeshPixels(
     const v = j / rows
     const torsoLeft = lerpPoint(tl, bl, v)
     const torsoRight = lerpPoint(tr, br, v)
-    const bulge = Math.sin(Math.PI * v) * 0.03 * torsoHeight
-
-    // Arm progress along sleeve UV strip (0 at collar → 1 near elbow/wrist).
     const armT = clamp(v / sleeveVReach, 0, 1)
-    const leftArm = hasLeftArm
-      ? pointOnArm(ls, le!, lw ?? extendBeyond(ls, le!), armT)
-      : torsoLeft
-    const rightArm = hasRightArm
-      ? pointOnArm(rs, re!, rw ?? extendBeyond(rs, re!), armT)
-      : torsoRight
+    const sleeveFade = 1 - smoothstep(sleeveVReach * 0.65, Math.min(1, sleeveVReach + 0.22), v)
 
-    // Sleeve fades out below sleeveVReach so hem stays on torso.
-    const sleeveFade = 1 - smoothstep(sleeveVReach * 0.75, sleeveVReach + 0.15, v)
+    const leftArmPt = pointOnArm(ls, leftElbow, leftWrist, armT)
+    const rightArmPt = pointOnArm(rs, rightElbow, rightWrist, armT)
 
     for (let i = 0; i < vertsX; i++) {
       const u = i / cols
       let p = lerpPoint(torsoLeft, torsoRight, u)
 
-      // Soft belly bulge on torso columns.
-      const center = lerpPoint(torsoLeft, torsoRight, 0.5)
-      const outward = norm(sub(p, center))
-      p = add(p, scale(outward, bulge * Math.abs(u - 0.5) * 2))
-
-      // Left sleeve columns (u → 0) pull toward left arm chain.
-      if (hasLeftArm && u < 0.38) {
-        const edge = 1 - u / 0.38 // 1 at left edge, 0 at u=0.38
-        const w = smoothstep(0.15, 1, edge) * sleeveFade
-        // Outer tip tracks arm; blends into torso left edge.
-        const sleeveTarget = lerpPoint(torsoLeft, leftArm, edge)
-        p = lerpPoint(p, sleeveTarget, w)
-      }
-
-      // Right sleeve columns (u → 1) pull toward right arm chain.
-      if (hasRightArm && u > 0.62) {
-        const edge = (u - 0.62) / 0.38 // 0 at 0.62, 1 at right edge
-        const w = smoothstep(0.15, 1, edge) * sleeveFade
-        const sleeveTarget = lerpPoint(torsoRight, rightArm, edge)
-        p = lerpPoint(p, sleeveTarget, w)
+      if (u < sleeveBand) {
+        const edge = 1 - u / sleeveBand
+        const w = smoothstep(0.05, 1, edge) * sleeveFade
+        p = lerpPoint(p, leftArmPt, w)
+      } else if (u > 1 - sleeveBand) {
+        const edge = (u - (1 - sleeveBand)) / sleeveBand
+        const w = smoothstep(0.05, 1, edge) * sleeveFade
+        p = lerpPoint(p, rightArmPt, w)
+      } else {
+        const center = lerpPoint(torsoLeft, torsoRight, 0.5)
+        const outward = norm(sub(p, center))
+        p = add(p, scale(outward, Math.sin(Math.PI * v) * 0.02 * torsoHeight))
       }
 
       const idx = (j * vertsX + i) * 2
       positions[idx] = p.x
       positions[idx + 1] = p.y
-      uvs[idx] = u
+      // SVG product art is drawn facing the viewer: image-left = wearer's RIGHT.
+      // Mesh u=0 is wearer's left in display space, so flip U.
+      uvs[idx] = 1 - u
       uvs[idx + 1] = v
     }
   }
@@ -136,7 +134,6 @@ export function buildTorsoMeshPixels(
   return { positions, uvs, indices }
 }
 
-/** Shoulder → elbow → wrist polyline. t∈[0,1]. */
 function pointOnArm(shoulder: Point, elbow: Point, wrist: Point, t: number): Point {
   const x = clamp(t, 0, 1)
   if (x < 0.55) return lerpPoint(shoulder, elbow, x / 0.55)
@@ -144,8 +141,7 @@ function pointOnArm(shoulder: Point, elbow: Point, wrist: Point, t: number): Poi
 }
 
 function extendBeyond(from: Point, through: Point): Point {
-  const d = sub(through, from)
-  return add(through, scale(d, 0.35))
+  return add(through, scale(sub(through, from), 0.35))
 }
 
 function lerpPoint(a: Point, b: Point, t: number): Point {
@@ -161,7 +157,6 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t)
 }
 
-/** Convert pixel-space mesh positions to clip space, optional mirror. */
 export function pixelsToClip(
   positions: Float32Array,
   width: number,
@@ -178,4 +173,20 @@ export function pixelsToClip(
     dest[i + 1] = y
   }
   return dest
+}
+
+/** Mirror anchors into selfie preview space (x' = width - x). Labels stay anatomical. */
+export function mirrorAnchors(anchors: TorsoAnchors, width: number): TorsoAnchors {
+  const flip = (p: Point): Point => ({ x: width - p.x, y: p.y })
+  const flipOpt = (p?: Point): Point | undefined => (p ? flip(p) : undefined)
+  return {
+    leftShoulder: flip(anchors.leftShoulder),
+    rightShoulder: flip(anchors.rightShoulder),
+    leftHip: flip(anchors.leftHip),
+    rightHip: flip(anchors.rightHip),
+    leftElbow: flipOpt(anchors.leftElbow),
+    rightElbow: flipOpt(anchors.rightElbow),
+    leftWrist: flipOpt(anchors.leftWrist),
+    rightWrist: flipOpt(anchors.rightWrist),
+  }
 }
