@@ -44,7 +44,7 @@ Vite 已将 `/api`、`/media` 代理到 `8000`。后端未启动时，前端自�
 
 | 层 | 技术 |
 |----|------|
-| 前端 | Vite · React · TypeScript · MediaPipe · Canvas |
+| 前端 | Vite · React · TypeScript · MediaPipe Worker · WebGL2 |
 | 后端 | FastAPI · SQLAlchemy · SQLite · Uvicorn |
 
 ## 部署

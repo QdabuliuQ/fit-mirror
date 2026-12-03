@@ -16,6 +16,7 @@ class GarmentOut(BaseModel):
     description: str
     type: GarmentType
     src: str
+    srcBack: Optional[str] = None
     topOffset: float
     lengthScale: float
     widthScale: float
@@ -29,6 +30,7 @@ class GarmentCreate(BaseModel):
     description: str = ''
     type: GarmentType = 'tshirt'
     src: str
+    srcBack: Optional[str] = None
     topOffset: float = 0.18
     lengthScale: float = 1.15
     widthScale: float = 1.7
@@ -39,6 +41,7 @@ class GarmentUpdate(BaseModel):
     description: Optional[str] = None
     type: Optional[GarmentType] = None
     src: Optional[str] = None
+    srcBack: Optional[str] = None
     topOffset: Optional[float] = None
     lengthScale: Optional[float] = None
     widthScale: Optional[float] = None

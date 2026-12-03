@@ -16,7 +16,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let detail = res.statusText
     try {
       const body = (await res.json()) as { detail?: string }
-      if (body.detail) detail = body.detail
+      if (body.detail) detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail)
     } catch {
       /* ignore */
     }
@@ -27,15 +27,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 function normalizeGarment(raw: Record<string, unknown>): Garment {
+  const srcBack = raw.srcBack ?? raw.src_back
   return {
     id: String(raw.id),
     name: String(raw.name),
     description: String(raw.description ?? ''),
     src: String(raw.src),
+    srcBack: srcBack ? String(srcBack) : undefined,
     type: raw.type as GarmentType,
     topOffset: Number(raw.topOffset ?? raw.top_offset ?? 0.18),
     lengthScale: Number(raw.lengthScale ?? raw.length_scale ?? 1.15),
     widthScale: Number(raw.widthScale ?? raw.width_scale ?? 1.7),
+    custom: raw.builtin === false || raw.custom === true,
   }
 }
 
@@ -53,13 +56,15 @@ export async function fetchGarments(): Promise<{ garments: Garment[]; fromApi: b
 }
 
 export async function uploadGarment(params: {
-  file: File
+  front: File
+  back?: File | null
   name: string
   description?: string
   type: GarmentType
 }): Promise<Garment> {
   const form = new FormData()
-  form.append('file', params.file)
+  form.append('front', params.front)
+  if (params.back) form.append('back', params.back)
   form.append('name', params.name)
   form.append('description', params.description ?? '')
   form.append('type', params.type)
@@ -68,6 +73,28 @@ export async function uploadGarment(params: {
     body: form,
   })
   return normalizeGarment(raw)
+}
+
+/** Local-only custom garment (no backend). Uses blob URLs. */
+export function createLocalGarment(params: {
+  front: File
+  back?: File | null
+  name: string
+  type: GarmentType
+  fit: { topOffset: number; lengthScale: number; widthScale: number }
+}): Garment {
+  return {
+    id: `local-${Date.now().toString(36)}`,
+    name: params.name,
+    description: params.back ? '自定义 · 含正反面' : '自定义 · 仅正面',
+    src: URL.createObjectURL(params.front),
+    srcBack: params.back ? URL.createObjectURL(params.back) : undefined,
+    type: params.type,
+    topOffset: params.fit.topOffset,
+    lengthScale: params.fit.lengthScale,
+    widthScale: params.fit.widthScale,
+    custom: true,
+  }
 }
 
 export async function saveCapture(params: {

@@ -1,18 +1,29 @@
-import {
-  FilesetResolver,
-  PoseLandmarker,
-  type PoseLandmarkerResult,
-} from '@mediapipe/tasks-vision'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { FacingTracker, estimateBodyFacing, type BodyFacing } from '../lib/facing'
 import type { FitTuning, Garment } from '../lib/garments'
 import { smoothPoint, type Point } from '../lib/geometry'
 import {
-  computeTorsoQuad,
-  drawImageQuad,
   evaluateDistance,
   shoulderSpanRatio,
   type DistanceHint,
+  type TorsoAnchors,
 } from '../lib/tryOnEngine'
+import { WebGLTryOnRenderer } from '../lib/webglTryOn'
+import type {
+  LandmarkPoint,
+  PoseWorkerRequest,
+  PoseWorkerResponse,
+} from '../workers/poseProtocol'
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => resolve(img)
+    img.onerror = () => reject(new Error(`图片加载失败: ${src}`))
+    img.src = src
+  })
+}
 
 const L_SHOULDER = 11
 const R_SHOULDER = 12
@@ -23,6 +34,8 @@ const WASM_ROOT = `${import.meta.env.BASE_URL}mediapipe/wasm`
 const MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task'
 
+/** Downscale pose input for Worker inference. */
+const DETECT_MAX_WIDTH = 480
 const SMOOTHING = 0.45
 
 export type TryOnStatus =
@@ -55,6 +68,36 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : '发生未知错误。'
 }
 
+function waitForWorkerReady(worker: Worker): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onMessage = (event: MessageEvent<PoseWorkerResponse>) => {
+      if (event.data.type === 'ready') {
+        cleanup()
+        resolve()
+      } else if (event.data.type === 'error') {
+        cleanup()
+        reject(new Error(event.data.message))
+      }
+    }
+    const onError = () => {
+      cleanup()
+      reject(new Error('姿态 Worker 启动失败'))
+    }
+    const cleanup = () => {
+      worker.removeEventListener('message', onMessage)
+      worker.removeEventListener('error', onError)
+    }
+    worker.addEventListener('message', onMessage)
+    worker.addEventListener('error', onError)
+    const init: PoseWorkerRequest = {
+      type: 'init',
+      wasmRoot: WASM_ROOT,
+      modelUrl: MODEL_URL,
+    }
+    worker.postMessage(init)
+  })
+}
+
 export function usePoseTryOn({
   videoRef,
   canvasRef,
@@ -65,18 +108,27 @@ export function usePoseTryOn({
   const [errorMsg, setErrorMsg] = useState('')
   const [facingMode, setFacingMode] = useState<FacingMode>('user')
   const [distanceHint, setDistanceHint] = useState<DistanceHint>('ok')
+  const [bodyFacing, setBodyFacing] = useState<BodyFacing>('front')
 
   const garmentRef = useRef(garment)
   const fitRef = useRef(fitOverride)
-  const imgRef = useRef<HTMLImageElement | null>(null)
+  const frontImgRef = useRef<HTMLImageElement | null>(null)
+  const backImgRef = useRef<HTMLImageElement | null>(null)
   const smoothed = useRef<Record<number, Point>>({})
   const facingRef = useRef<FacingMode>('user')
   const startedRef = useRef(false)
   const streamRef = useRef<MediaStream | null>(null)
-  const landmarkerRef = useRef<PoseLandmarker | null>(null)
+  const workerRef = useRef<Worker | null>(null)
+  const rendererRef = useRef<WebGLTryOnRenderer | null>(null)
   const rafRef = useRef(0)
   const lastVideoTimeRef = useRef(-1)
   const distanceRef = useRef<DistanceHint>('ok')
+  const latestLandmarksRef = useRef<LandmarkPoint[] | null>(null)
+  const workerBusyRef = useRef(false)
+  const frameIdRef = useRef(0)
+  const hasBodyRef = useRef(false)
+  const facingTrackerRef = useRef(new FacingTracker(4))
+  const bodyFacingRef = useRef<BodyFacing>('front')
 
   useEffect(() => {
     garmentRef.current = garment
@@ -87,13 +139,33 @@ export function usePoseTryOn({
   }, [fitOverride])
 
   useEffect(() => {
-    const img = new Image()
-    img.crossOrigin = 'anonymous'
-    img.onload = () => {
-      imgRef.current = img
+    let cancelled = false
+    void (async () => {
+      try {
+        const front = await loadImage(garment.src)
+        if (cancelled) return
+        frontImgRef.current = front
+        let back: HTMLImageElement | null = null
+        if (garment.srcBack) {
+          try {
+            back = await loadImage(garment.srcBack)
+          } catch {
+            back = front
+          }
+        } else {
+          back = front
+        }
+        if (cancelled) return
+        backImgRef.current = back
+        rendererRef.current?.setGarmentImages(front, back)
+      } catch {
+        /* keep previous textures on failure */
+      }
+    })()
+    return () => {
+      cancelled = true
     }
-    img.src = garment.src
-  }, [garment.src])
+  }, [garment.src, garment.srcBack])
 
   const stopStream = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop())
@@ -127,62 +199,23 @@ export function usePoseTryOn({
     [stopStream, videoRef],
   )
 
-  const draw = useCallback(
-    (
-      ctx: CanvasRenderingContext2D,
-      canvas: HTMLCanvasElement,
-      video: HTMLVideoElement,
-      result: PoseLandmarkerResult,
-    ) => {
-      const w = canvas.width
-      const h = canvas.height
-      const mirror = facingRef.current === 'user'
-
-      ctx.save()
-      if (mirror) {
-        ctx.translate(w, 0)
-        ctx.scale(-1, 1)
-      }
-      ctx.clearRect(0, 0, w, h)
-      ctx.drawImage(video, 0, 0, w, h)
-
-      const lm = result.landmarks?.[0]
-      const img = imgRef.current
-      if (!lm || !img) {
-        ctx.restore()
-        if (!lm) setStatus('no-body')
-        return
-      }
-      setStatus('ready')
-
+  const pickAnchors = useCallback(
+    (lm: LandmarkPoint[], width: number, height: number): TorsoAnchors => {
       const pick = (i: number): Point => {
         const p = smoothPoint(
           smoothed.current[i] ?? null,
-          { x: lm[i].x * w, y: lm[i].y * h },
+          { x: lm[i].x * width, y: lm[i].y * height },
           SMOOTHING,
         )
         smoothed.current[i] = p
         return p
       }
-
-      const anchors = {
+      return {
         leftShoulder: pick(L_SHOULDER),
         rightShoulder: pick(R_SHOULDER),
         leftHip: pick(L_HIP),
         rightHip: pick(R_HIP),
       }
-
-      const ratio = shoulderSpanRatio(anchors, w)
-      const hint = evaluateDistance(ratio)
-      if (hint !== distanceRef.current) {
-        distanceRef.current = hint
-        setDistanceHint(hint)
-      }
-
-      const quad = computeTorsoQuad(anchors, fitRef.current)
-      ctx.globalAlpha = 0.95
-      drawImageQuad(ctx, img, quad.tl, quad.tr, quad.br, quad.bl)
-      ctx.restore()
     },
     [],
   )
@@ -191,29 +224,98 @@ export function usePoseTryOn({
     const loop = () => {
       const video = videoRef.current
       const canvas = canvasRef.current
-      const landmarker = landmarkerRef.current
-      if (!video || !canvas || !landmarker) {
+      const renderer = rendererRef.current
+      const worker = workerRef.current
+
+      if (!video || !canvas || !renderer || video.readyState < 2) {
         rafRef.current = requestAnimationFrame(loop)
         return
       }
-      const ctx = canvas.getContext('2d')
-      if (!ctx || video.readyState < 2) {
+
+      const width = video.videoWidth
+      const height = video.videoHeight
+      if (width <= 0 || height <= 0) {
         rafRef.current = requestAnimationFrame(loop)
         return
       }
-      if (canvas.width !== video.videoWidth && video.videoWidth > 0) {
-        canvas.width = video.videoWidth
-        canvas.height = video.videoHeight
-      }
-      if (video.currentTime !== lastVideoTimeRef.current) {
+
+      // Dispatch a downscaled frame to the pose worker when idle.
+      if (
+        worker &&
+        !workerBusyRef.current &&
+        video.currentTime !== lastVideoTimeRef.current
+      ) {
         lastVideoTimeRef.current = video.currentTime
-        const result = landmarker.detectForVideo(video, performance.now())
-        draw(ctx, canvas, video, result)
+        workerBusyRef.current = true
+        const id = ++frameIdRef.current
+        const scale = Math.min(1, DETECT_MAX_WIDTH / width)
+        const dw = Math.max(1, Math.round(width * scale))
+        const dh = Math.max(1, Math.round(height * scale))
+
+        void createImageBitmap(video, {
+          resizeWidth: dw,
+          resizeHeight: dh,
+          resizeQuality: 'low',
+        })
+          .then((bitmap) => {
+            if (!workerRef.current) {
+              bitmap.close()
+              workerBusyRef.current = false
+              return
+            }
+            const msg: PoseWorkerRequest = {
+              type: 'frame',
+              id,
+              timestamp: performance.now(),
+              bitmap,
+            }
+            workerRef.current.postMessage(msg, [bitmap])
+          })
+          .catch(() => {
+            workerBusyRef.current = false
+          })
       }
+
+      const lm = latestLandmarksRef.current
+      let anchors: TorsoAnchors | null = null
+      if (lm && lm.length > R_HIP) {
+        anchors = pickAnchors(lm, width, height)
+        const ratio = shoulderSpanRatio(anchors, width)
+        const hint = evaluateDistance(ratio)
+        if (hint !== distanceRef.current) {
+          distanceRef.current = hint
+          setDistanceHint(hint)
+        }
+
+        const nextFacing = facingTrackerRef.current.update(estimateBodyFacing(lm))
+        if (nextFacing !== bodyFacingRef.current) {
+          bodyFacingRef.current = nextFacing
+          setBodyFacing(nextFacing)
+        }
+        renderer.setGarmentSide(nextFacing)
+
+        if (!hasBodyRef.current) {
+          hasBodyRef.current = true
+          setStatus('ready')
+        }
+      } else if (hasBodyRef.current) {
+        hasBodyRef.current = false
+        setStatus('no-body')
+      }
+
+      renderer.render({
+        video,
+        width,
+        height,
+        mirror: facingRef.current === 'user',
+        anchors,
+        fit: fitRef.current,
+      })
+
       rafRef.current = requestAnimationFrame(loop)
     }
     rafRef.current = requestAnimationFrame(loop)
-  }, [videoRef, canvasRef, draw])
+  }, [videoRef, canvasRef, pickAnchors])
 
   const start = useCallback(async () => {
     if (startedRef.current) return
@@ -222,31 +324,55 @@ export function usePoseTryOn({
       setStatus('requesting-camera')
       await openCamera('user')
 
+      const canvas = canvasRef.current
+      if (!canvas) throw new Error('画布未就绪')
+
       setStatus('loading-model')
-      const vision = await FilesetResolver.forVisionTasks(WASM_ROOT)
-      try {
-        landmarkerRef.current = await PoseLandmarker.createFromOptions(vision, {
-          baseOptions: { modelAssetPath: MODEL_URL, delegate: 'GPU' },
-          runningMode: 'VIDEO',
-          numPoses: 1,
-        })
-      } catch {
-        landmarkerRef.current = await PoseLandmarker.createFromOptions(vision, {
-          baseOptions: { modelAssetPath: MODEL_URL, delegate: 'CPU' },
-          runningMode: 'VIDEO',
-          numPoses: 1,
-        })
+      rendererRef.current?.dispose()
+      rendererRef.current = new WebGLTryOnRenderer(canvas)
+      if (frontImgRef.current) {
+        rendererRef.current.setGarmentImages(
+          frontImgRef.current,
+          backImgRef.current ?? frontImgRef.current,
+        )
       }
+      facingTrackerRef.current.reset()
+      bodyFacingRef.current = 'front'
+      setBodyFacing('front')
+
+      const worker = new Worker(new URL('../workers/poseWorker.ts', import.meta.url), {
+        type: 'module',
+      })
+      workerRef.current = worker
+      worker.onmessage = (event: MessageEvent<PoseWorkerResponse>) => {
+        const data = event.data
+        if (data.type === 'result') {
+          workerBusyRef.current = false
+          if (!data.skipped && data.id === frameIdRef.current) {
+            latestLandmarksRef.current = data.landmarks
+          }
+        } else if (data.type === 'error') {
+          workerBusyRef.current = false
+          setStatus('error')
+          setErrorMsg(data.message)
+        }
+      }
+      await waitForWorkerReady(worker)
 
       setStatus('ready')
       runLoop()
     } catch (err) {
       startedRef.current = false
       stopStream()
+      workerRef.current?.postMessage({ type: 'close' } satisfies PoseWorkerRequest)
+      workerRef.current?.terminate()
+      workerRef.current = null
+      rendererRef.current?.dispose()
+      rendererRef.current = null
       setStatus('error')
       setErrorMsg(errorText(err))
     }
-  }, [openCamera, runLoop, stopStream])
+  }, [openCamera, runLoop, stopStream, canvasRef])
 
   const flipCamera = useCallback(async () => {
     if (!startedRef.current) return
@@ -254,6 +380,7 @@ export function usePoseTryOn({
     try {
       await openCamera(next)
       smoothed.current = {}
+      latestLandmarksRef.current = null
     } catch (err) {
       setErrorMsg(errorText(err))
       try {
@@ -269,9 +396,20 @@ export function usePoseTryOn({
     stopStream()
     const video = videoRef.current
     if (video) video.srcObject = null
+    workerRef.current?.postMessage({ type: 'close' } satisfies PoseWorkerRequest)
+    workerRef.current?.terminate()
+    workerRef.current = null
+    rendererRef.current?.dispose()
+    rendererRef.current = null
     startedRef.current = false
     lastVideoTimeRef.current = -1
+    workerBusyRef.current = false
     smoothed.current = {}
+    latestLandmarksRef.current = null
+    hasBodyRef.current = false
+    facingTrackerRef.current.reset()
+    bodyFacingRef.current = 'front'
+    setBodyFacing('front')
     setStatus('idle')
     setDistanceHint('ok')
   }, [stopStream, videoRef])
@@ -285,7 +423,11 @@ export function usePoseTryOn({
   useEffect(
     () => () => {
       cancelAnimationFrame(rafRef.current)
-      landmarkerRef.current?.close()
+      workerRef.current?.postMessage({ type: 'close' } satisfies PoseWorkerRequest)
+      workerRef.current?.terminate()
+      workerRef.current = null
+      rendererRef.current?.dispose()
+      rendererRef.current = null
       streamRef.current?.getTracks().forEach((t) => t.stop())
     },
     [],
@@ -296,6 +438,7 @@ export function usePoseTryOn({
     errorMsg,
     facingMode,
     distanceHint,
+    bodyFacing,
     start,
     flipCamera,
     stop,

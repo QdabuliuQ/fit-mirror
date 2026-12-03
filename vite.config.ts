@@ -6,6 +6,9 @@ export default defineConfig({
   plugins: [react()],
   // Set VITE_BASE=/repo-name/ when deploying to GitHub project pages.
   base: process.env.VITE_BASE || '/',
+  worker: {
+    format: 'es',
+  },
   server: {
     proxy: {
       '/api': {

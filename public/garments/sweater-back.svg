@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 480" width="400" height="480">
+  <defs>
+    <linearGradient id="sweaterBack" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#8b5cf6"/>
+      <stop offset="100%" stop-color="#5b21b6"/>
+    </linearGradient>
+  </defs>
+  <path d="M80 100 L15 155 L50 220 L115 155 Z" fill="#6d28d9"/>
+  <path d="M320 100 L385 155 L350 220 L285 155 Z" fill="#6d28d9"/>
+  <path d="M115 90 C148 55 252 55 285 90 L298 155 L308 430 L92 430 L102 155 Z" fill="url(#sweaterBack)"/>
+  <ellipse cx="200" cy="85" rx="38" ry="20" fill="none" stroke="#4c1d95" stroke-width="12"/>
+  <text x="200" y="255" text-anchor="middle" fill="rgba(255,255,255,0.85)" font-family="Georgia, serif" font-size="26" font-weight="700" letter-spacing="3">BACK</text>
+</svg>

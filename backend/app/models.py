@@ -21,6 +21,7 @@ class Garment(Base):
     description: Mapped[str] = mapped_column(Text, default='')
     type: Mapped[str] = mapped_column(String(32), nullable=False)
     src: Mapped[str] = mapped_column(String(512), nullable=False)
+    src_back: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     top_offset: Mapped[float] = mapped_column(Float, default=0.18)
     length_scale: Mapped[float] = mapped_column(Float, default=1.15)
     width_scale: Mapped[float] = mapped_column(Float, default=1.7)

@@ -7,8 +7,8 @@ TRYON 是一个**浏览器实时 AR 试衣 Demo**：用户授权摄像头后，�
 | 能力 | 运行位置 | 说明 |
 |------|----------|------|
 | 摄像头采集 | 浏览器 | `getUserMedia`，需 HTTPS / localhost |
-| 人体姿态 | 浏览器 | MediaPipe PoseLandmarker |
-| 服装贴合渲染 | 浏览器 | Canvas 2D 四边形 warp |
+| 人体姿态 | 浏览器 Web Worker | MediaPipe PoseLandmarker（降采样帧） |
+| 服装贴合渲染 | 浏览器 WebGL2 | 10×8 torso mesh + 透明纹理 |
 | 服装目录 / 上传 | Python 后端 | FastAPI + SQLite |
 | 抓拍保存 | Python 后端 | 可选上传 PNG 归档 |
 
@@ -19,30 +19,25 @@ TRYON 是一个**浏览器实时 AR 试衣 Demo**：用户授权摄像头后，�
 ## 2. 系统架构
 
 ```text
-┌─────────────────────────────────────────────────────────┐
-│  Browser (Vite + React + TS)                            │
-│  ┌──────────┐  ┌─────────────────┐  ┌────────────────┐ │
-│  │ Camera   │─▶│ PoseLandmarker  │─▶│ Try-On Engine  │ │
-│  │ Video    │  │ (WASM / GPU)    │  │ Quad Warp      │ │
-│  └──────────┘  └─────────────────┘  └───────┬────────┘ │
-│                                             ▼          │
-│                                      Canvas Composite  │
-│                                             │          │
-│                      REST (garments / captures)        │
-└─────────────────────────────┬───────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────┐
-│  Backend (FastAPI · Python)                             │
-│  /api/health                                            │
-│  /api/garments     CRUD + 上传透明图                    │
-│  /api/captures     保存试衣抓拍                          │
-│  /media/*          静态资源（上传服装 / 抓拍）             │
-│  SQLite: garments / captures                            │
-└─────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐
+│  Browser (Vite + React + TS)                                 │
+│  ┌──────────┐   ImageBitmap≤480px    ┌────────────────────┐ │
+│  │ Camera   │───────────────────────▶│ Pose Worker        │ │
+│  │ Video    │                        │ MediaPipe WASM/GPU │ │
+│  └────┬─────┘◀──── landmarks ────────┴────────────────────┘ │
+│       │                                                      │
+│       ▼                                                      │
+│  WebGL2：video texture + torso mesh garment warp             │
+│       │                                                      │
+│       └──────── REST (garments / captures) ───────────────── │
+└───────────────────────────────┬──────────────────────────────┘
+                                ▼
+┌──────────────────────────────────────────────────────────────┐
+│  Backend (FastAPI · Python) · SQLite · /media                │
+└──────────────────────────────────────────────────────────────┘
 ```
 
-实时贴装**不经过后端**，保证低延迟与隐私；后端只服务商品数据与归档。
+姿态在 **Worker** 推理，贴装在 **WebGL2** 绘制；实时链路不经过后端。
 
 ---
 
@@ -51,15 +46,18 @@ TRYON 是一个**浏览器实时 AR 试衣 Demo**：用户授权摄像头后，�
 ### 3.1 技术栈
 
 - Vite 8 + React 19 + TypeScript
-- `@mediapipe/tasks-vision` PoseLandmarker（`RUNNING_MODE: VIDEO`）
-- Canvas 2D 双三角形仿射扭曲
+- `@mediapipe/tasks-vision` PoseLandmarker（Web Worker · `VIDEO`）
+- WebGL2 torso mesh 贴装
 
 ### 3.2 核心模块
 
 | 路径 | 职责 |
 |------|------|
-| `src/hooks/usePoseTryOn.ts` | 相机、模型加载、逐帧检测与绘制循环 |
-| `src/lib/tryOnEngine.ts` | 肩/髋 → 躯干四边形、距离评估、`drawImageQuad` |
+| `src/hooks/usePoseTryOn.ts` | 相机、Worker 调度、WebGL 渲染循环 |
+| `src/workers/poseWorker.ts` | Worker 内 MediaPipe 姿态推理 |
+| `src/lib/webglTryOn.ts` | WebGL2 视频底图 + 服装 mesh |
+| `src/lib/torsoMesh.ts` | 肩/髋 → 多段 torso mesh |
+| `src/lib/tryOnEngine.ts` | 距离评估、四边形工具 |
 | `src/lib/geometry.ts` | 向量运算与 EMA 平滑 |
 | `src/lib/garments.ts` | 服装类型、内置目录、默认 fit |
 | `src/lib/api.ts` | 后端 REST 客户端 |
@@ -67,21 +65,18 @@ TRYON 是一个**浏览器实时 AR 试衣 Demo**：用户授权摄像头后，�
 
 ### 3.3 贴装算法
 
-MediaPipe 关键点索引：
+MediaPipe 关点索引：
 
 - 左肩 `11` / 右肩 `12`
 - 左髋 `23` / 右髋 `24`
 
 流程：
 
-1. 对关点做 EMA 平滑（`alpha ≈ 0.45`）
-2. 由肩宽、髋宽、躯干方向构造梯形四边形
-3. Fit 参数：
-   - `topOffset`：领口相对肩线向上抬起（躯干高度比例）
-   - `lengthScale`：下摆相对髋线向下延伸
-   - `widthScale`：相对肩宽的横向缩放
-4. 将服装图拆成两个三角形，分别做仿射变换贴到四边形上
-5. 自拍镜头水平镜像显示
+1. 主线程将视频帧降采样为 ImageBitmap（宽≤480）送入 Worker
+2. Worker `detectForVideo` 返回归一化关点；主线程 EMA 平滑（`alpha ≈ 0.45`）
+3. `buildTorsoMeshPixels` 生成约 10×8 网格（含轻微中段外扩）
+4. WebGL2 先画镜像视频纹理，再 alpha 混合服装 mesh
+5. Fit：`topOffset` / `lengthScale` / `widthScale` 控制领口、衣长、宽度
 
 距离提示：肩宽占画面宽度比 `< 0.12` 过远，`> 0.45` 过近。
 

@@ -34,12 +34,29 @@ def to_out(g: Garment) -> GarmentOut:
         description=g.description,
         type=g.type,  # type: ignore[arg-type]
         src=g.src,
+        srcBack=g.src_back,
         topOffset=g.top_offset,
         lengthScale=g.length_scale,
         widthScale=g.width_scale,
         builtin=g.builtin,
         createdAt=g.created_at,
     )
+
+
+async def _save_upload(upload: UploadFile, garment_id: str, suffix_tag: str) -> str:
+    suffix = Path(upload.filename or 'garment.png').suffix.lower() or '.png'
+    if suffix not in ALLOWED_EXT:
+        raise HTTPException(status_code=400, detail=f'不支持的文件类型: {suffix}')
+    content = await upload.read()
+    if not content:
+        raise HTTPException(status_code=400, detail='空文件')
+    if len(content) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail='文件过大（上限 8MB）')
+    filename = f'{garment_id}-{suffix_tag}{suffix}'
+    dest = settings.media_dir / 'garments' / filename
+    async with aiofiles.open(dest, 'wb') as f:
+        await f.write(content)
+    return f'/media/garments/{filename}'
 
 
 @router.get('', response_model=List[GarmentOut])
@@ -67,6 +84,7 @@ async def create_garment(payload: GarmentCreate, db: AsyncSession = Depends(get_
         description=payload.description,
         type=payload.type,
         src=payload.src,
+        src_back=payload.srcBack,
         top_offset=payload.topOffset,
         length_scale=payload.lengthScale,
         width_scale=payload.widthScale,
@@ -80,7 +98,8 @@ async def create_garment(payload: GarmentCreate, db: AsyncSession = Depends(get_
 
 @router.post('/upload', response_model=GarmentOut, status_code=201)
 async def upload_garment(
-    file: UploadFile = File(...),
+    front: UploadFile = File(..., description='正面透明服装图'),
+    back: Optional[UploadFile] = File(None, description='背面透明服装图（可选）'),
     name: str = Form(...),
     description: str = Form(''),
     type: str = Form('tshirt'),
@@ -92,21 +111,11 @@ async def upload_garment(
     if type not in FIT_PRESETS:
         raise HTTPException(status_code=400, detail='无效的服装类型')
 
-    suffix = Path(file.filename or 'garment.png').suffix.lower() or '.png'
-    if suffix not in ALLOWED_EXT:
-        raise HTTPException(status_code=400, detail=f'不支持的文件类型: {suffix}')
-
     garment_id = uuid.uuid4().hex[:12]
-    filename = f'{garment_id}{suffix}'
-    dest = settings.media_dir / 'garments' / filename
-    content = await file.read()
-    if not content:
-        raise HTTPException(status_code=400, detail='空文件')
-    if len(content) > 8 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail='文件过大（上限 8MB）')
-
-    async with aiofiles.open(dest, 'wb') as f:
-        await f.write(content)
+    src = await _save_upload(front, garment_id, 'front')
+    src_back = None
+    if back is not None and back.filename:
+        src_back = await _save_upload(back, garment_id, 'back')
 
     preset = FIT_PRESETS[type]
     g = Garment(
@@ -114,7 +123,8 @@ async def upload_garment(
         name=name,
         description=description,
         type=type,
-        src=f'/media/garments/{filename}',
+        src=src,
+        src_back=src_back,
         top_offset=topOffset if topOffset is not None else preset[0],
         length_scale=lengthScale if lengthScale is not None else preset[1],
         width_scale=widthScale if widthScale is not None else preset[2],
@@ -144,6 +154,8 @@ async def update_garment(
         g.type = payload.type
     if payload.src is not None:
         g.src = payload.src
+    if payload.srcBack is not None:
+        g.src_back = payload.srcBack
     if payload.topOffset is not None:
         g.top_offset = payload.topOffset
     if payload.lengthScale is not None:
@@ -164,11 +176,11 @@ async def delete_garment(garment_id: str, db: AsyncSession = Depends(get_db)) ->
     if g.builtin:
         raise HTTPException(status_code=400, detail='内置服装不可删除')
 
-    # Best-effort remove uploaded media file.
-    if g.src.startswith('/media/garments/'):
-        path = settings.media_dir / 'garments' / Path(g.src).name
-        if path.exists():
-            path.unlink()
+    for url in (g.src, g.src_back):
+        if url and url.startswith('/media/garments/'):
+            path = settings.media_dir / 'garments' / Path(url).name
+            if path.exists():
+                path.unlink()
 
     await db.delete(g)
     await db.commit()

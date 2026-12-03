@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 500" width="400" height="500">
+  <defs>
+    <linearGradient id="hoodBack" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ea580c"/>
+      <stop offset="100%" stop-color="#9a3412"/>
+    </linearGradient>
+  </defs>
+  <path d="M120 70 C120 20 280 20 280 70 L260 110 C240 90 160 90 140 110 Z" fill="#c2410c"/>
+  <path d="M70 130 L8 190 L42 250 L110 185 Z" fill="#c2410c"/>
+  <path d="M330 130 L392 190 L358 250 L290 185 Z" fill="#c2410c"/>
+  <path d="M110 120 C145 95 255 95 290 120 L305 180 L315 450 L85 450 L95 180 Z" fill="url(#hoodBack)"/>
+  <text x="200" y="280" text-anchor="middle" fill="rgba(255,255,255,0.8)" font-family="Georgia, serif" font-size="26" font-weight="700" letter-spacing="3">BACK</text>
+</svg>

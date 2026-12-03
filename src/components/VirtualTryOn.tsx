@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { usePoseTryOn } from '../hooks/usePoseTryOn'
 import {
   checkBackendHealth,
+  createLocalGarment,
   fetchGarments,
   saveCapture,
   uploadGarment,
@@ -9,6 +10,7 @@ import {
 import {
   BUILTIN_GARMENTS,
   FIT_PRESETS,
+  GARMENT_TYPE_OPTIONS,
   type FitTuning,
   type Garment,
   type GarmentType,
@@ -40,7 +42,6 @@ function downloadDataUrl(dataUrl: string, filename: string) {
 export function VirtualTryOn() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [garments, setGarments] = useState<Garment[]>(BUILTIN_GARMENTS)
   const [fromApi, setFromApi] = useState(false)
@@ -48,10 +49,18 @@ export function VirtualTryOn() {
   const [selectedId, setSelectedId] = useState(BUILTIN_GARMENTS[0].id)
   const [fit, setFit] = useState<FitTuning>(FIT_PRESETS.tshirt)
   const [showFit, setShowFit] = useState(false)
+  const [showUpload, setShowUpload] = useState(false)
   const [captured, setCaptured] = useState<string | null>(null)
   const [savingCapture, setSavingCapture] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [apiMessage, setApiMessage] = useState('')
+
+  const [customName, setCustomName] = useState('')
+  const [customType, setCustomType] = useState<GarmentType>('tshirt')
+  const [frontFile, setFrontFile] = useState<File | null>(null)
+  const [backFile, setBackFile] = useState<File | null>(null)
+  const [frontPreview, setFrontPreview] = useState<string | null>(null)
+  const [backPreview, setBackPreview] = useState<string | null>(null)
 
   const garment = useMemo(
     () => garments.find((g) => g.id === selectedId) ?? garments[0] ?? BUILTIN_GARMENTS[0],
@@ -62,6 +71,7 @@ export function VirtualTryOn() {
     status,
     errorMsg,
     distanceHint,
+    bodyFacing,
     start,
     flipCamera,
     stop,
@@ -97,6 +107,13 @@ export function VirtualTryOn() {
       cancelled = true
     }
   }, [])
+
+  useEffect(() => {
+    return () => {
+      if (frontPreview) URL.revokeObjectURL(frontPreview)
+      if (backPreview) URL.revokeObjectURL(backPreview)
+    }
+  }, [frontPreview, backPreview])
 
   const selectGarment = (g: Garment) => {
     setSelectedId(g.id)
@@ -134,22 +151,63 @@ export function VirtualTryOn() {
     }
   }
 
-  const handleUploadFile = async (file: File) => {
+  const onPickFront = (file: File | null) => {
+    if (frontPreview) URL.revokeObjectURL(frontPreview)
+    setFrontFile(file)
+    setFrontPreview(file ? URL.createObjectURL(file) : null)
+    if (file && !customName) {
+      setCustomName(file.name.replace(/\.[^.]+$/, '') || '我的衣服')
+    }
+  }
+
+  const onPickBack = (file: File | null) => {
+    if (backPreview) URL.revokeObjectURL(backPreview)
+    setBackFile(file)
+    setBackPreview(file ? URL.createObjectURL(file) : null)
+  }
+
+  const handleAddCustomGarment = async () => {
+    if (!frontFile) {
+      setApiMessage('请先选择正面服装图')
+      return
+    }
     setUploading(true)
     setApiMessage('')
+    const name = customName.trim() || '自定义服装'
+    const fitPreset = FIT_PRESETS[customType]
     try {
-      const created = await uploadGarment({
-        file,
-        name: file.name.replace(/\.[^.]+$/, '') || '自定义服装',
-        description: '用户上传',
-        type: 'tshirt' as GarmentType,
-      })
+      let created: Garment
+      if (backendOk) {
+        created = await uploadGarment({
+          front: frontFile,
+          back: backFile,
+          name,
+          description: backFile ? '自定义 · 含正反面' : '自定义 · 仅正面',
+          type: customType,
+        })
+        setFromApi(true)
+      } else {
+        created = createLocalGarment({
+          front: frontFile,
+          back: backFile,
+          name,
+          type: customType,
+          fit: fitPreset,
+        })
+      }
       setGarments((prev) => [...prev, created])
       selectGarment(created)
-      setApiMessage(`已上传：${created.name}`)
-      setFromApi(true)
+      setApiMessage(
+        backendOk
+          ? `已添加并同步后端：${created.name}`
+          : `已本地添加：${created.name}（转身可切背面）`,
+      )
+      setShowUpload(false)
+      onPickFront(null)
+      onPickBack(null)
+      setCustomName('')
     } catch (err) {
-      setApiMessage(err instanceof Error ? err.message : '上传失败')
+      setApiMessage(err instanceof Error ? err.message : '添加失败')
     } finally {
       setUploading(false)
     }
@@ -169,6 +227,9 @@ export function VirtualTryOn() {
         </div>
         <div className="status-chip" data-state={status}>
           {STATUS_LABEL[status] ?? status}
+          {running && status === 'ready' && (
+            <span className="distance"> · {bodyFacing === 'front' ? '正面' : '背面'}</span>
+          )}
           {running && status !== 'no-body' && distanceHint !== 'ok' && (
             <span className="distance"> · {DISTANCE_LABEL[distanceHint]}</span>
           )}
@@ -184,7 +245,7 @@ export function VirtualTryOn() {
             <div className="overlay-panel">
               <h1 className="hero-title">站到镜头前，穿上新衣服</h1>
               <p className="hero-copy">
-                姿态贴装在浏览器本地完成；服装目录与抓拍可由 Python 后端管理。
+                上传衣服正反面图后，面对镜头贴正面，转身贴背面。姿态在本地完成。
               </p>
               <button type="button" className="btn primary" onClick={() => void start()}>
                 开启摄像头试衣
@@ -249,32 +310,92 @@ export function VirtualTryOn() {
                 >
                   <img src={g.src} alt="" className="garment-thumb" />
                   <span className="garment-name">{g.name}</span>
-                  <span className="garment-desc">{g.description}</span>
+                  <span className="garment-desc">
+                    {g.srcBack ? '正+背 · ' : ''}
+                    {g.description}
+                  </span>
                 </button>
               ))}
             </div>
 
             <div className="upload-row">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                hidden
-                onChange={(e) => {
-                  const file = e.target.files?.[0]
-                  if (file) void handleUploadFile(file)
-                  e.target.value = ''
-                }}
-              />
               <button
                 type="button"
                 className="btn ghost wide"
-                disabled={!backendOk || uploading}
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => setShowUpload((v) => !v)}
               >
-                {uploading ? '上传中…' : '上传透明服装图'}
+                {showUpload ? '收起自定义上传' : '自定义衣服（正/反面）'}
               </button>
             </div>
+
+            {showUpload && (
+              <div className="custom-upload">
+                <label className="field">
+                  <span>名称</span>
+                  <input
+                    type="text"
+                    value={customName}
+                    placeholder="例如：我的卫衣"
+                    onChange={(e) => setCustomName(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span>类型</span>
+                  <select
+                    value={customType}
+                    onChange={(e) => setCustomType(e.target.value as GarmentType)}
+                  >
+                    {GARMENT_TYPE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <div className="dual-pick">
+                  <label className="pick-card">
+                    <span>正面图 *</span>
+                    {frontPreview ? (
+                      <img src={frontPreview} alt="正面预览" />
+                    ) : (
+                      <em>透明 PNG/SVG</em>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                      onChange={(e) => onPickFront(e.target.files?.[0] ?? null)}
+                    />
+                  </label>
+                  <label className="pick-card">
+                    <span>背面图（可选）</span>
+                    {backPreview ? (
+                      <img src={backPreview} alt="背面预览" />
+                    ) : (
+                      <em>转身时切换</em>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                      onChange={(e) => onPickBack(e.target.files?.[0] ?? null)}
+                    />
+                  </label>
+                </div>
+
+                <button
+                  type="button"
+                  className="btn primary wide"
+                  disabled={!frontFile || uploading}
+                  onClick={() => void handleAddCustomGarment()}
+                >
+                  {uploading ? '添加中…' : backendOk ? '添加并同步后端' : '添加并立即试穿'}
+                </button>
+                <p className="hint-mini">
+                  建议：去底透明 PNG；正面/背面各一张。面对镜头用正面，转身用背面。
+                </p>
+              </div>
+            )}
+
             {apiMessage && <p className="api-msg">{apiMessage}</p>}
           </section>
 
@@ -334,10 +455,10 @@ export function VirtualTryOn() {
           <section className="panel-section tips">
             <h2>使用提示</h2>
             <ul>
-              <li>正面站立，肩部完整入镜效果最好</li>
-              <li>侧身、交叉手臂时贴图可能漂浮</li>
-              <li>姿态推理在本地；目录/抓拍走 Python 后端</li>
-              <li>技术文档见 docs/TECH.md</li>
+              <li>上传正面 + 背面透明图，转身自动换面</li>
+              <li>正面站立、肩部完整入镜效果最好</li>
+              <li>侧身时朝向可能不稳定，属 2D 贴装局限</li>
+              <li>无后端时也可本地添加自定义衣服</li>
             </ul>
           </section>
         </aside>
